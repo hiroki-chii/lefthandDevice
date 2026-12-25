@@ -818,3 +818,53 @@
 - `cargo test --offline --lib --manifest-path src-tauri\Cargo.toml`（MSVC環境 `vcvars64.bat` 経由）: **29 passed / 0 failed**（`test_layer_name_migration` を含む、0.01秒）。
 - `cargo check --offline --all-targets --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0（4.59秒）。
 - 残存チェック: `src/`・`src-tauri/src/` でプロファイル名「動画編集」、マイグレーション／テスト、コードコメント以外にレイヤー名称の残存なし。
+
+## 2026-12-25 16:17 — 各キーへのマクロ・アプリ起動機能の追加
+
+### ユーザー要望
+- 各キーにマクロとアプリ起動も設定できるようにしてほしい。
+
+### 対応内容
+- **バックエンド (`src-tauri/`)**:
+  - [Cargo.toml](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/Cargo.toml): `windows` `0.58` の `features` に `Win32_UI_Controls_Dialogs`・`Win32_UI_Shell` を追加（オフラインキャッシュ済み・新規クレート不要）。
+  - [config.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/config.rs): `ActionType`（`Shortcut` / `Macro` / `LaunchApp`）、`MacroStep`（`Key` / `Delay` / `Text`）、`AppLaunchConfig`（`path` / `args`）および上限・範囲定数を追加。`KeyBinding` に `#[serde(default)]` 付きで Tap / Hold 双方のフィールドを追加して既存 `config.json` と完全後方互換を維持。`validate_and_sanitize` にマクロ件数（32手順）・待機時間（10〜5000ms）・テキスト（制御文字除去・200文字）・アプリパス（512文字）・引数（256文字）のサニタイズを追加。
+  - [launcher.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/launcher.rs)（新規）: シェル非経由（`cmd.exe` / `powershell.exe` 不使用）の安全なアプリ起動・パス検証・引数分割・ネイティブファイル選択ダイアログ（`GetOpenFileNameW`）を実装。
+    - **セキュリティ対策**: 制御文字・UNC/デバイスパス（`\\`, `//`）・URLスキーム・`..` パストラバーサルを拒否し、拡張子は `.exe` / `.lnk` のホワイトリストのみ許可（`.bat`/`.cmd`/`.ps1`/`.vbs`/`.js`/`.msc` 等は拒否）。`.exe` はダブルクォート対応で安全に分割して `Command::args` へ直接渡し、`.lnk` は `ShellExecuteW`（`open`・引数なし）で起動。
+  - [keycode.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/keycode.rs): `ParsedMacroStep`、`ParsedAction::Macro` / `LaunchApp`、`parse_binding_action()` を追加。
+  - [mod_tap.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/mod_tap.rs): `OutputAction::RunMacro` / `LaunchApp` を追加し、Tap（0ms即時含む）・Hold 両方でマクロ／アプリ起動を発火可能化。空マクロ／空パスの Hold は 0ms 即時 Tap 扱いにフォールバック。
+  - [win_input.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/win_input.rs):
+    - マクロは多重起動防止（`MACRO_RUNNING`）・世代番号キャンセル（`MACRO_GENERATION`）・別スレッド実行でフックおよびワーカースレッドを一切ブロックしない構成。
+    - `Text` 手順は UTF-16 `KEYEVENTF_UNICODE` 送出により IME 状態に依存せず日本語も入力可能。`Delay` は20ms分割スリープで中断に即応。
+    - 一時停止・緊急停止（`Ctrl + Alt + Pause`）・切断・終了時に `cancel_running_macro()` を呼び出し安全中断。
+    - アプリ起動は同一パス300msクールダウン付きで別スレッド実行し、失敗時は `action-error` イベントで分かりやすい日本語メッセージを通知。
+  - [lib.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/lib.rs): IPCコマンド `pick_app_file`（`spawn_blocking` でUIスレッド非ブロック）・`test_launch_app` を追加。
+- **フロントエンド (`src/`)**:
+  - [config.ts](file:///c:/Users/hirok/dev/lefthand-device/src/types/config.ts): `ActionType` / `MacroStep` / `AppLaunchConfig`、`KeyBinding` 拡張、`getActionType` / `extractAppDisplayName` / `hasHoldBinding` / `formatTapSummary` / `formatHoldSummary`、`MACRO_KEY_PRESETS`、`APP_QUICK_PRESETS`（メモ帳・電卓・エクスプローラー・ペイント）を追加。
+  - [tauriApi.ts](file:///c:/Users/hirok/dev/lefthand-device/src/lib/tauriApi.ts) / [useAppEngine.ts](file:///c:/Users/hirok/dev/lefthand-device/src/hooks/useAppEngine.ts): `pickAppFile`・`testLaunchApp`・`onActionError`（`ToastBanner` で分かりやすく表示）を追加。
+  - [ActionDetailModal.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/ActionDetailModal.tsx)（新規）: 案A-2（ウォームニュートラル・ライト/ダーク/システム・レスポンシブ）準拠のマクロ手順エディタ（追加・並替・削除・テンプレート3種・クイック待機時間）およびアプリ起動エディタ（ファイル選択・標準アプリ候補・引数・事前チェック・起動テスト）を実装。Escape閉じ対応。
+  - [FloatingEditorBar.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/FloatingEditorBar.tsx): Tap / Hold それぞれに 3 択ピル（`キー` / `マクロ` / `アプリ`）を追加し、未設定時の自動モーダル表示・設定済み件数／アプリ名ボタンに対応。
+  - [NumpadGrid.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/NumpadGrid.tsx) / [MiniOverlay.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/MiniOverlay.tsx) / [App.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/App.tsx): キーキャップ上のマクロ／アプリ起動アイコン表示、要約表示／ツールチップ共通化、`ActionDetailModal` 統合。
+
+### 検証結果
+- `npm run build` (`tsc && vite build`): エラー0件（`dist/assets/index-DVJyFQ91.css` 17.08 kB / `dist/assets/index-CbxR6tfO.js` 256.63 kB、5.56秒）。
+- `cargo test --offline --lib --manifest-path src-tauri\Cargo.toml`（MSVC環境 `vcvars64.bat` 経由）: **37 passed / 0 failed**（既存29件＋新規8件、0.01秒）。
+- `cargo check --offline --all-targets --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0（14.74秒）。
+- `cargo build --offline --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0で完了（1.36秒）。
+
+## 2026-12-25 16:33 — ミニ画面への「強制停止（緊急停止／再開）」ボタン追加
+
+### ユーザー要望
+- ミニ画面に強制停止ボタンを追加してほしい（確認の結果、実行中マクロの即中断・修飾キー全解放・一時停止（素通し）と、同じ位置からの再開ができる緊急停止ボタンとして実装）。
+
+### 対応内容
+- **バックエンド (`src-tauri/src/`)**:
+  - [win_input.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/win_input.rs): `release_all_keys()` 内の `ctx.engine.release_all()` 反映を共通ヘルパー `dispatch_engine_output` へ統一し、一時停止時に `MO(n)` 一時レイヤーが解除された際の `active_layer` / `base_layer` 同期と `layer-changed` イベント配信を確実化（実行中マクロ中断・修飾キー全解放・`release` UIイベント配信も継続）。
+  - [mini_overlay.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/mini_overlay.rs): `MINI_COMPACT_WIDTH` を `176.0` から `204.0` へ微調整し、コンパクト表示でもレイヤー表示と「強制停止／再開」ボタンが余裕をもって収まるように調整。
+- **フロントエンド (`src/components/`)**:
+  - [MiniOverlay.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/MiniOverlay.tsx): 中央行（コンパクト・展開どちらでも常時表示）に「強制停止」／「再開」ピルボタンを追加。連打防止ガード付きで `setPaused(!status.paused)` を呼び出し、停止時は押下表示を即クリアして「強制停止中」、再開時は「再開しました」と表示。案A-2 の既存テーマ変数（ライト／ダーク／システム）のみで配色し、失敗時は `toFriendlyError` による日本語表示へ変換。
+
+### 検証結果
+- `npm run build` (`tsc && vite build`): エラー0件（`dist/assets/index-DVJyFQ91.css` 17.08 kB / `dist/assets/index-Dc1CWLtI.js` 258.65 kB、4.60秒）。
+- `cargo test --offline --lib --manifest-path src-tauri\Cargo.toml`（MSVC環境 `vcvars64.bat` 経由）: **37 passed / 0 failed**（0.01秒）。
+- `cargo check --offline --all-targets --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0（3.32秒）。
+- `cargo build --offline --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0で完了（2.32秒）。

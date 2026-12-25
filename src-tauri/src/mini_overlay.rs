@@ -3,7 +3,7 @@
 use tauri::{LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewUrl, WebviewWindowBuilder};
 
 pub const MINI_OVERLAY_LABEL: &str = "mini_overlay";
-const MINI_COMPACT_WIDTH: f64 = 176.0;
+const MINI_COMPACT_WIDTH: f64 = 204.0;
 const MINI_COMPACT_HEIGHT: f64 = 102.0;
 const MINI_EXPANDED_WIDTH: f64 = 240.0;
 const MINI_EXPANDED_HEIGHT: f64 = 294.0;

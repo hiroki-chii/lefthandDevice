@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod keycode;
+pub mod launcher;
 pub mod mini_overlay;
 pub mod mod_tap;
 pub mod win_input;
@@ -384,6 +385,29 @@ fn open_main_window(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+async fn pick_app_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    let owner_hwnd = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    #[cfg(not(target_os = "windows"))]
+    let owner_hwnd: Option<isize> = {
+        let _ = app;
+        None
+    };
+
+    tauri::async_runtime::spawn_blocking(move || launcher::pick_app_file_dialog(owner_hwnd))
+        .await
+        .map_err(|_| "ファイル選択ダイアログの処理に失敗しました。".to_string())?
+}
+
+#[tauri::command]
+fn test_launch_app(path: String, args: String) -> Result<(), String> {
+    launcher::launch_app(&path, &args)
+}
+
+#[tauri::command]
 fn set_active_layer(
     layer: u8,
     app: tauri::AppHandle,
@@ -579,6 +603,8 @@ pub fn run() {
             reset_key_layout,
             reset_all_settings,
             open_main_window,
+            pick_app_file,
+            test_launch_app,
         ])
         .build(tauri::generate_context!())
         .expect("LeftHand Numpad の起動準備に失敗しました")

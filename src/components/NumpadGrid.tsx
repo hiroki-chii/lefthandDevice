@@ -1,10 +1,13 @@
 // 中央ビジュアル18キーテンキー配列（実機ライブ連動・Tab / BS は通常入力固定）
 
-import { Layers, Lock, RotateCcw } from 'lucide-react';
+import { AppWindow, Layers, ListOrdered, Lock, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   emptyKeyBinding,
-  hasHoldAction,
+  formatHoldSummary,
+  formatTapSummary,
+  getActionType,
+  hasHoldBinding,
   isLockedSharedKey,
   NUMPAD_KEYS,
   type KeyBinding,
@@ -428,7 +431,10 @@ export function NumpadGrid({
           const binding = keys[meta.id] ?? emptyKeyBinding();
           const st = keyStates[meta.id] ?? { phase: 'idle', progress: 0 };
           const selected = meta.id === selectedKeyId;
-          const hasHold = hasHoldAction(binding.holdAction);
+          const hasHold = hasHoldBinding(binding);
+          const tapType = getActionType(binding.tapType);
+          const tapSummary = formatTapSummary(binding);
+          const holdSummary = formatHoldSummary(binding);
 
           const cls = [
             'keycap p-2 sm:p-2.5 text-left flex flex-col justify-between w-full',
@@ -447,7 +453,7 @@ export function NumpadGrid({
               type="button"
               className={cls}
               onClick={() => onSelectKey(meta.id)}
-              title={`${meta.code}: Tap=${binding.tapAction} / Hold=${binding.holdAction} (${binding.tappingTermMs}ms)`}
+              title={`${meta.code}: Tap=${tapSummary} / Hold=${holdSummary} (${binding.tappingTermMs}ms)`}
             >
               <div className="flex items-center justify-between gap-1 w-full">
                 <span
@@ -456,20 +462,40 @@ export function NumpadGrid({
                 >
                   {meta.code}
                 </span>
-                {selected ? (
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor:
-                        st.phase === 'hold' ? 'var(--accent-fg)' : 'var(--accent)',
-                    }}
-                    aria-label="選択中"
-                  />
-                ) : null}
+                <div className="flex items-center gap-1 shrink-0">
+                  {tapType === 'macro' && (
+                    <ListOrdered
+                      className="w-3 h-3"
+                      style={{
+                        color: st.phase === 'hold' ? 'var(--accent-fg)' : 'var(--muted)',
+                      }}
+                      aria-label="マクロ"
+                    />
+                  )}
+                  {tapType === 'launchApp' && (
+                    <AppWindow
+                      className="w-3 h-3"
+                      style={{
+                        color: st.phase === 'hold' ? 'var(--accent-fg)' : 'var(--muted)',
+                      }}
+                      aria-label="アプリ起動"
+                    />
+                  )}
+                  {selected ? (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          st.phase === 'hold' ? 'var(--accent-fg)' : 'var(--accent)',
+                      }}
+                      aria-label="選択中"
+                    />
+                  ) : null}
+                </div>
               </div>
 
               <div className="keycap-tap text-xs font-semibold truncate w-full">
-                {binding.tapLabel || binding.tapAction || '未設定'}
+                {binding.tapLabel || tapSummary || '未設定'}
               </div>
 
               <div
@@ -479,7 +505,7 @@ export function NumpadGrid({
                   color: hasHold ? 'var(--text)' : 'var(--muted)',
                 }}
               >
-                {hasHold ? `Hold: ${binding.holdAction}` : 'Hold: なし'}
+                {hasHold ? `Hold: ${holdSummary}` : 'Hold: なし'}
               </div>
 
               {st.phase === 'holding' && (

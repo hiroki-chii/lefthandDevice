@@ -1,18 +1,81 @@
 //! Pure Rust Mod-Tap ステートマシン（Tapping Term / Permissive Hold / MOレイヤー対応）
 //! Win32 API に依存しないため、cargo test で決定的に単体テスト可能。
 
-use crate::config::Profile;
-use crate::keycode::{parse_action, ParsedAction};
+use crate::config::{ActionType, AppLaunchConfig, MacroStep, Profile};
+use crate::keycode::{parse_binding_action, ParsedAction, ParsedMacroStep};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// 出力アクション（OS層で SendInput へ変換）
+/// 出力アクション（OS層で SendInput / マクロ / アプリ起動へ変換）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputAction {
     KeyDown(u16),
     KeyUp(u16),
     TapCombo { modifiers: Vec<u16>, key: u16 },
+    RunMacro(Vec<ParsedMacroStep>),
+    LaunchApp { path: String, args: String },
+}
+
+/// パス末尾から拡張子（.exe / .lnk）を除いた短いアプリ表示名を取得する
+fn extract_app_stem(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return "アプリ".to_string();
+    }
+    let file_name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".exe") || lower.ends_with(".lnk") {
+        file_name[..file_name.len() - 4].to_string()
+    } else {
+        file_name.to_string()
+    }
+}
+
+/// 種別に応じたUI表示ラベルを返す
+fn format_action_label(
+    action_type: ActionType,
+    fallback_text: &str,
+    macro_steps: &[MacroStep],
+    app_cfg: Option<&AppLaunchConfig>,
+    is_hold: bool,
+) -> String {
+    match action_type {
+        ActionType::Macro => {
+            if macro_steps.is_empty() {
+                if is_hold {
+                    "なし".to_string()
+                } else {
+                    "未設定".to_string()
+                }
+            } else {
+                format!("マクロ ({}手順)", macro_steps.len())
+            }
+        }
+        ActionType::LaunchApp => {
+            let path = app_cfg.map(|c| c.path.trim()).unwrap_or("");
+            if path.is_empty() {
+                if is_hold {
+                    "なし".to_string()
+                } else {
+                    "未設定".to_string()
+                }
+            } else {
+                format!("起動: {}", extract_app_stem(path))
+            }
+        }
+        ActionType::Shortcut => {
+            if fallback_text.trim().is_empty() || fallback_text.eq_ignore_ascii_case("none") {
+                if is_hold {
+                    "なし".to_string()
+                } else {
+                    "未設定".to_string()
+                }
+            } else {
+                fallback_text.to_string()
+            }
+        }
+    }
 }
 
 /// UIライブフィードバック用イベント
@@ -144,16 +207,37 @@ impl ModTapEngine {
             return self.finalize_output(out);
         };
 
-        let tap_parsed = parse_action(&binding.tap_action);
-        let hold_parsed = parse_action(&binding.hold_action);
+        let tap_parsed = parse_binding_action(
+            binding.tap_type,
+            &binding.tap_action,
+            &binding.tap_macro,
+            binding.tap_app.as_ref(),
+        );
+        let hold_parsed = parse_binding_action(
+            binding.hold_type,
+            &binding.hold_action,
+            &binding.hold_macro,
+            binding.hold_app.as_ref(),
+        );
         let term_ms = binding.tapping_term_ms;
-        let hold_label = if binding.hold_action.trim().is_empty()
-            || binding.hold_action.eq_ignore_ascii_case("none")
-        {
-            "なし".to_string()
+        let tap_label = if binding.tap_label.trim().is_empty() {
+            format_action_label(
+                binding.tap_type,
+                &binding.tap_action,
+                &binding.tap_macro,
+                binding.tap_app.as_ref(),
+                false,
+            )
         } else {
-            binding.hold_action.clone()
+            binding.tap_label.clone()
         };
+        let hold_label = format_action_label(
+            binding.hold_type,
+            &binding.hold_action,
+            &binding.hold_macro,
+            binding.hold_app.as_ref(),
+            true,
+        );
 
         // Holdが未設定の場合は遅延ゼロでTapを即時確定させる
         if hold_parsed == ParsedAction::None {
@@ -181,13 +265,22 @@ impl ModTapEngine {
                         });
                     }
                 }
+                ParsedAction::Macro(steps) => {
+                    out.actions.push(OutputAction::RunMacro(steps.clone()));
+                }
+                ParsedAction::LaunchApp { path, args } => {
+                    out.actions.push(OutputAction::LaunchApp {
+                        path: path.clone(),
+                        args: args.clone(),
+                    });
+                }
                 ParsedAction::None => {}
             }
 
             out.ui_events.push(KeyStateEvent {
                 key_id: key_id.to_string(),
                 phase: "tap".to_string(),
-                action_label: binding.tap_label.clone(),
+                action_label: tap_label.clone(),
                 duration_ms: 0,
                 term_ms,
                 active_layer: 0,
@@ -201,7 +294,7 @@ impl ModTapEngine {
                     down_at: now,
                     term_ms,
                     permissive_hold: binding.permissive_hold,
-                    tap_label: binding.tap_label.clone(),
+                    tap_label,
                     tap_parsed,
                     hold_label,
                     hold_parsed,
@@ -225,7 +318,7 @@ impl ModTapEngine {
                 down_at: now,
                 term_ms,
                 permissive_hold: binding.permissive_hold,
-                tap_label: binding.tap_label.clone(),
+                tap_label: tap_label.clone(),
                 tap_parsed,
                 hold_label,
                 hold_parsed,
@@ -242,7 +335,7 @@ impl ModTapEngine {
         out.ui_events.push(KeyStateEvent {
             key_id: key_id.to_string(),
             phase: "holding".to_string(),
-            action_label: binding.tap_label.clone(),
+            action_label: tap_label,
             duration_ms: 0,
             term_ms,
             active_layer: 0,
@@ -324,6 +417,15 @@ impl ModTapEngine {
                         out.actions.push(OutputAction::TapCombo {
                             modifiers: modifiers.clone(),
                             key: *key,
+                        });
+                    }
+                    ParsedAction::Macro(steps) => {
+                        out.actions.push(OutputAction::RunMacro(steps.clone()));
+                    }
+                    ParsedAction::LaunchApp { path, args } => {
+                        out.actions.push(OutputAction::LaunchApp {
+                            path: path.clone(),
+                            args: args.clone(),
                         });
                     }
                     ParsedAction::None => {}
@@ -463,6 +565,15 @@ impl ModTapEngine {
                 out.actions.push(OutputAction::TapCombo {
                     modifiers: modifiers.clone(),
                     key: *key,
+                });
+            }
+            ParsedAction::Macro(steps) => {
+                out.actions.push(OutputAction::RunMacro(steps.clone()));
+            }
+            ParsedAction::LaunchApp { path, args } => {
+                out.actions.push(OutputAction::LaunchApp {
+                    path: path.clone(),
+                    args: args.clone(),
                 });
             }
             ParsedAction::None => {}
@@ -679,5 +790,112 @@ mod tests {
         let hold = eng.on_tick(t0 + Duration::from_millis(550));
         assert_eq!(hold.base_layer, 0);
         assert_eq!(hold.active_layer, 0);
+    }
+
+    #[test]
+    fn test_macro_tap_and_hold_fire() {
+        let mut eng = ModTapEngine::new();
+        let mut profile = test_profile();
+
+        // 1: Tap=マクロ（Holdなし → 0ms即時実行）
+        let mut b1 = KeyBinding::new("", "None", "None", 200, true);
+        b1.tap_type = ActionType::Macro;
+        b1.tap_macro = vec![
+            MacroStep::Key { action: "Ctrl+C".into() },
+            MacroStep::Delay { ms: 100 },
+            MacroStep::Text { text: "OK".into() },
+        ];
+        profile.layers[0].keys.insert("1".into(), b1);
+
+        // 2: Tap=A, Hold=マクロ（Tapping Term 到達で実行）
+        let mut b2 = KeyBinding::new("A", "A", "None", 180, true);
+        b2.hold_type = ActionType::Macro;
+        b2.hold_macro = vec![MacroStep::Text { text: "HOLD".into() }];
+        profile.layers[0].keys.insert("2".into(), b2);
+
+        let t0 = Instant::now();
+        let d1 = eng.on_key_down("1", &profile, t0);
+        assert_eq!(
+            d1.actions,
+            vec![OutputAction::RunMacro(vec![
+                ParsedMacroStep::TapCombo {
+                    modifiers: vec![VK_CONTROL],
+                    key: b'C' as u16,
+                },
+                ParsedMacroStep::DelayMs(100),
+                ParsedMacroStep::Text("OK".into()),
+            ])]
+        );
+        assert_eq!(d1.ui_events[0].action_label, "マクロ (3手順)");
+        eng.on_key_up("1", t0 + Duration::from_millis(50));
+
+        eng.on_key_down("2", &profile, t0 + Duration::from_millis(100));
+        let tick = eng.on_tick(t0 + Duration::from_millis(300));
+        assert_eq!(
+            tick.actions,
+            vec![OutputAction::RunMacro(vec![ParsedMacroStep::Text("HOLD".into())])]
+        );
+        assert_eq!(tick.ui_events[0].action_label, "マクロ (1手順)");
+        eng.on_key_up("2", t0 + Duration::from_millis(350));
+    }
+
+    #[test]
+    fn test_launch_app_and_empty_hold_fallback() {
+        let mut eng = ModTapEngine::new();
+        let mut profile = test_profile();
+
+        // 3: Tap=アプリ起動、Hold=空マクロ（Hold未設定扱いで0ms即時Tapになる）
+        let mut b3 = KeyBinding::new("", "None", "None", 200, true);
+        b3.tap_type = ActionType::LaunchApp;
+        b3.tap_app = Some(AppLaunchConfig {
+            path: r"C:\Windows\System32\notepad.exe".into(),
+            args: "note.txt".into(),
+        });
+        b3.hold_type = ActionType::Macro;
+        b3.hold_macro = vec![];
+        profile.layers[0].keys.insert("3".into(), b3);
+
+        // 4: Tap=B、Hold=アプリ起動（空パスではなく有効パス）
+        let mut b4 = KeyBinding::new("B", "B", "None", 150, true);
+        b4.hold_type = ActionType::LaunchApp;
+        b4.hold_app = Some(AppLaunchConfig {
+            path: r"C:\Windows\System32\calc.exe".into(),
+            args: String::new(),
+        });
+        profile.layers[0].keys.insert("4".into(), b4);
+
+        // 5: Tap=X、Hold=アプリ起動（空パス → 0ms即時Tapになる）
+        let mut b5 = KeyBinding::new("X", "X", "None", 200, true);
+        b5.hold_type = ActionType::LaunchApp;
+        b5.hold_app = Some(AppLaunchConfig::default());
+        profile.layers[0].keys.insert("5".into(), b5);
+
+        let t0 = Instant::now();
+        let d3 = eng.on_key_down("3", &profile, t0);
+        assert_eq!(
+            d3.actions,
+            vec![OutputAction::LaunchApp {
+                path: r"C:\Windows\System32\notepad.exe".into(),
+                args: "note.txt".into(),
+            }]
+        );
+        assert_eq!(d3.ui_events[0].action_label, "起動: notepad");
+        eng.on_key_up("3", t0 + Duration::from_millis(50));
+
+        eng.on_key_down("4", &profile, t0 + Duration::from_millis(100));
+        let tick = eng.on_tick(t0 + Duration::from_millis(260));
+        assert_eq!(
+            tick.actions,
+            vec![OutputAction::LaunchApp {
+                path: r"C:\Windows\System32\calc.exe".into(),
+                args: String::new(),
+            }]
+        );
+        assert_eq!(tick.ui_events[0].action_label, "起動: calc");
+        eng.on_key_up("4", t0 + Duration::from_millis(300));
+
+        let d5 = eng.on_key_down("5", &profile, t0 + Duration::from_millis(400));
+        assert_eq!(d5.actions, vec![OutputAction::KeyDown(b'X' as u16)]);
+        eng.on_key_up("5", t0 + Duration::from_millis(430));
     }
 }

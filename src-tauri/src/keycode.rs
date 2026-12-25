@@ -1,5 +1,9 @@
 //! 物理テンキーキー識別（スキャンコード + 拡張フラグ E0）およびアクション文字列パーサー
 
+use crate::config::{
+    ActionType, AppLaunchConfig, MacroStep, MAX_MACRO_DELAY_MS, MIN_MACRO_DELAY_MS,
+};
+
 /// テンキー物理キー定義
 #[derive(Debug, Clone, Copy)]
 pub struct PhysicalKey {
@@ -205,6 +209,14 @@ pub fn identify_numpad_key_with_top_row(scan_code: u16, is_e0: bool, vk: u16) ->
         .or_else(|| top_row_digit_to_key_id(scan_code, is_e0, vk))
 }
 
+/// パース済みマクロ手順
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedMacroStep {
+    TapCombo { modifiers: Vec<u16>, key: u16 },
+    DelayMs(u32),
+    Text(String),
+}
+
 /// パース済みアクション定義（OS非依存の仮想キーコード表現）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedAction {
@@ -220,6 +232,68 @@ pub enum ParsedAction {
     Modifier(u16),
     /// 単キーまたは修飾キー付きショートカット
     KeyCombo { modifiers: Vec<u16>, key: u16 },
+    /// 連続マクロ実行
+    Macro(Vec<ParsedMacroStep>),
+    /// アプリ起動
+    LaunchApp { path: String, args: String },
+}
+
+/// ActionType に応じてキー割り当てを ParsedAction へ変換する
+pub fn parse_binding_action(
+    action_type: ActionType,
+    action_str: &str,
+    macro_steps: &[MacroStep],
+    app_cfg: Option<&AppLaunchConfig>,
+) -> ParsedAction {
+    match action_type {
+        ActionType::Shortcut => parse_action(action_str),
+        ActionType::Macro => {
+            let mut parsed = Vec::new();
+            for step in macro_steps {
+                match step {
+                    MacroStep::Key { action } => match parse_action(action) {
+                        ParsedAction::KeyCombo { modifiers, key } => {
+                            parsed.push(ParsedMacroStep::TapCombo { modifiers, key });
+                        }
+                        ParsedAction::Modifier(vk) => {
+                            parsed.push(ParsedMacroStep::TapCombo {
+                                modifiers: Vec::new(),
+                                key: vk,
+                            });
+                        }
+                        _ => {}
+                    },
+                    MacroStep::Delay { ms } => {
+                        parsed.push(ParsedMacroStep::DelayMs(
+                            (*ms).clamp(MIN_MACRO_DELAY_MS, MAX_MACRO_DELAY_MS),
+                        ));
+                    }
+                    MacroStep::Text { text } => {
+                        if !text.is_empty() {
+                            parsed.push(ParsedMacroStep::Text(text.clone()));
+                        }
+                    }
+                }
+            }
+            if parsed.is_empty() {
+                ParsedAction::None
+            } else {
+                ParsedAction::Macro(parsed)
+            }
+        }
+        ActionType::LaunchApp => {
+            if let Some(cfg) = app_cfg {
+                let path = cfg.path.trim();
+                if !path.is_empty() {
+                    return ParsedAction::LaunchApp {
+                        path: path.to_string(),
+                        args: cfg.args.trim().to_string(),
+                    };
+                }
+            }
+            ParsedAction::None
+        }
+    }
 }
 
 /// 指定アクション文字列がレイヤー切替系（LAYER_NEXT / TO(n) / MO(n)）かどうか判定する
@@ -557,5 +631,72 @@ mod tests {
         assert!(!is_layer_action("None"));
         assert!(!is_layer_action("Tab"));
         assert!(!is_layer_action("Ctrl+Z"));
+    }
+
+    #[test]
+    fn test_parse_binding_action_variants() {
+        // Shortcut
+        assert_eq!(
+            parse_binding_action(ActionType::Shortcut, "Ctrl+C", &[], None),
+            ParsedAction::KeyCombo {
+                modifiers: vec![VK_CONTROL],
+                key: b'C' as u16,
+            }
+        );
+
+        // Macro（修飾キー単体はタップ化、無効キー・空テキストは除外、待機時間はクランプ）
+        let steps = vec![
+            MacroStep::Key { action: "Ctrl+C".into() },
+            MacroStep::Key { action: "Shift".into() },
+            MacroStep::Key { action: "INVALID".into() },
+            MacroStep::Delay { ms: 2 },
+            MacroStep::Text { text: "Hello".into() },
+            MacroStep::Text { text: "".into() },
+        ];
+        assert_eq!(
+            parse_binding_action(ActionType::Macro, "", &steps, None),
+            ParsedAction::Macro(vec![
+                ParsedMacroStep::TapCombo {
+                    modifiers: vec![VK_CONTROL],
+                    key: b'C' as u16,
+                },
+                ParsedMacroStep::TapCombo {
+                    modifiers: vec![],
+                    key: VK_SHIFT,
+                },
+                ParsedMacroStep::DelayMs(MIN_MACRO_DELAY_MS),
+                ParsedMacroStep::Text("Hello".into()),
+            ])
+        );
+
+        // 空マクロ -> None
+        assert_eq!(
+            parse_binding_action(ActionType::Macro, "Ctrl+Z", &[], None),
+            ParsedAction::None
+        );
+
+        // LaunchApp
+        let app_cfg = AppLaunchConfig {
+            path: r" C:\Windows\System32\notepad.exe ".into(),
+            args: " test.txt ".into(),
+        };
+        assert_eq!(
+            parse_binding_action(ActionType::LaunchApp, "", &[], Some(&app_cfg)),
+            ParsedAction::LaunchApp {
+                path: r"C:\Windows\System32\notepad.exe".into(),
+                args: "test.txt".into(),
+            }
+        );
+
+        // 空パス -> None
+        let empty_app = AppLaunchConfig::default();
+        assert_eq!(
+            parse_binding_action(ActionType::LaunchApp, "Ctrl+Z", &[], Some(&empty_app)),
+            ParsedAction::None
+        );
+        assert_eq!(
+            parse_binding_action(ActionType::LaunchApp, "Ctrl+Z", &[], None),
+            ParsedAction::None
+        );
     }
 }

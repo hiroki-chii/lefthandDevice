@@ -363,16 +363,37 @@ pub fn classify_and_format_device(path: &str) -> InputDeviceInfo {
 mod imp {
     use super::*;
     use crate::keycode::{
-        identify_numpad_key_with_top_row, match_numpad_key, NUMPAD_KEYS, VK_CONTROL, VK_MENU,
-        VK_PAUSE,
+        identify_numpad_key_with_top_row, match_numpad_key, ParsedMacroStep, NUMPAD_KEYS,
+        VK_CONTROL, VK_MENU, VK_PAUSE, VK_RETURN, VK_TAB,
     };
     use crate::mod_tap::{EngineOutput, ModTapEngine, OutputAction};
     use std::ffi::OsString;
     use std::mem::size_of;
     use std::os::windows::ffi::OsStringExt;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc::{self, Sender};
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
+
+    /// マクロ実行キャンセル用世代番号（一時停止・緊急停止・切断・終了で加算）
+    static MACRO_GENERATION: AtomicU64 = AtomicU64::new(0);
+    /// マクロ多重実行防止フラグ（文字混在を防止）
+    static MACRO_RUNNING: AtomicBool = AtomicBool::new(false);
+    /// アプリ起動の連続誤発火防止用タイムスタンプ
+    static LAST_LAUNCH: OnceLock<Mutex<Option<(Instant, String)>>> = OnceLock::new();
+
+    /// 実行中のマクロを安全に中断させる
+    fn cancel_running_macro() {
+        MACRO_GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// マクロ実行完了時に必ず実行中フラグを戻すガード
+    struct MacroRunGuard;
+    impl Drop for MacroRunGuard {
+        fn drop(&mut self) {
+            MACRO_RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
 
     /// NumLock 信号かどうか（Pause キーは除外）
     fn is_numlock_key(scan_code: u16, vk: u16) -> bool {
@@ -386,7 +407,8 @@ mod imp {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        MAPVK_VK_TO_VSC, VIRTUAL_KEY,
     };
     use windows::Win32::UI::Input::{
         GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, RegisterRawInputDevices,
@@ -612,8 +634,109 @@ mod imp {
         }
     }
 
-    /// 出力アクション列を OS へ送出する
-    fn execute_actions(actions: Vec<OutputAction>) {
+    /// UTF-16 コードユニットを Unicode 入力として送出する（IME状態に依存せず日本語も入力可）
+    fn send_unicode_unit(unit: u16, up: bool) {
+        let mut flags = KEYEVENTF_UNICODE;
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: unit,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: INJECTED_MAGIC_TAG,
+                },
+            },
+        };
+        unsafe {
+            let _ = SendInput(&[input], size_of::<INPUT>() as i32);
+        }
+    }
+
+    /// キャンセル世代を確認しつつ20ms単位でスリープする（中断されたら false）
+    fn sleep_with_cancel(total_ms: u32, gen: u64) -> bool {
+        let mut remaining = total_ms;
+        while remaining > 0 {
+            if MACRO_GENERATION.load(Ordering::SeqCst) != gen {
+                return false;
+            }
+            let chunk = remaining.min(20);
+            std::thread::sleep(Duration::from_millis(chunk as u64));
+            remaining -= chunk;
+        }
+        MACRO_GENERATION.load(Ordering::SeqCst) == gen
+    }
+
+    /// 別スレッド上でマクロ手順を順次実行する（中断時は修飾キーを安全に解放）
+    fn run_macro_steps(steps: Vec<ParsedMacroStep>, gen: u64) {
+        let _guard = MacroRunGuard;
+        for step in steps {
+            if MACRO_GENERATION.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            match step {
+                ParsedMacroStep::TapCombo { modifiers, key } => {
+                    for &m in &modifiers {
+                        send_vk(m, false);
+                    }
+                    if !sleep_with_cancel(5, gen) {
+                        for &m in modifiers.iter().rev() {
+                            send_vk(m, true);
+                        }
+                        return;
+                    }
+                    send_vk(key, false);
+                    send_vk(key, true);
+                    for &m in modifiers.iter().rev() {
+                        send_vk(m, true);
+                    }
+                    if !sleep_with_cancel(15, gen) {
+                        return;
+                    }
+                }
+                ParsedMacroStep::DelayMs(ms) => {
+                    if !sleep_with_cancel(ms, gen) {
+                        return;
+                    }
+                }
+                ParsedMacroStep::Text(text) => {
+                    let mut utf16_buf = [0u16; 2];
+                    for ch in text.chars() {
+                        if MACRO_GENERATION.load(Ordering::SeqCst) != gen {
+                            return;
+                        }
+                        match ch {
+                            '\r' => continue,
+                            '\n' => {
+                                send_vk(VK_RETURN, false);
+                                send_vk(VK_RETURN, true);
+                            }
+                            '\t' => {
+                                send_vk(VK_TAB, false);
+                                send_vk(VK_TAB, true);
+                            }
+                            c => {
+                                for &mut unit in c.encode_utf16(&mut utf16_buf) {
+                                    send_unicode_unit(unit, false);
+                                    send_unicode_unit(unit, true);
+                                }
+                            }
+                        }
+                        if !sleep_with_cancel(2, gen) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 出力アクション列を OS へ送出する（マクロ・アプリ起動は非同期でワーカースレッドをブロックしない）
+    fn execute_actions(actions: Vec<OutputAction>, app: &AppHandle) {
         for act in actions {
             match act {
                 OutputAction::KeyDown(vk) => send_vk(vk, false),
@@ -627,6 +750,50 @@ mod imp {
                     for &m in modifiers.iter().rev() {
                         send_vk(m, true);
                     }
+                }
+                OutputAction::RunMacro(steps) => {
+                    if steps.is_empty() {
+                        continue;
+                    }
+                    if MACRO_RUNNING
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        // 既にマクロ実行中の場合は文字混在防止のため多重起動をスキップ
+                        continue;
+                    }
+                    let gen = MACRO_GENERATION.load(Ordering::SeqCst);
+                    std::thread::spawn(move || {
+                        run_macro_steps(steps, gen);
+                    });
+                }
+                OutputAction::LaunchApp { path, args } => {
+                    let gate = LAST_LAUNCH.get_or_init(|| Mutex::new(None));
+                    let should_launch = {
+                        let Ok(mut last) = gate.lock() else {
+                            continue;
+                        };
+                        let now = Instant::now();
+                        let dup = last.as_ref().is_some_and(|(t, p)| {
+                            now.saturating_duration_since(*t) < Duration::from_millis(300)
+                                && p.eq_ignore_ascii_case(&path)
+                        });
+                        if dup {
+                            false
+                        } else {
+                            *last = Some((now, path.clone()));
+                            true
+                        }
+                    };
+                    if !should_launch {
+                        continue;
+                    }
+                    let app_clone = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(msg) = crate::launcher::launch_app(&path, &args) {
+                            let _ = app_clone.emit("action-error", msg);
+                        }
+                    });
                 }
             }
         }
@@ -1064,6 +1231,7 @@ mod imp {
             let ctrl_down = (GetAsyncKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0;
             let alt_down = (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000) != 0;
             if ctrl_down && alt_down {
+                cancel_running_macro();
                 if let Some(ctx_mutex) = HOOK_CTX.get() {
                     if let Ok(mut ctx) = ctx_mutex.lock() {
                         let rel = ctx.engine.release_all();
@@ -1453,7 +1621,7 @@ mod imp {
         std::thread::spawn(move || {
             while let Ok(job) = worker_rx.recv() {
                 match job {
-                    WorkerJob::SendActions(actions) => execute_actions(actions),
+                    WorkerJob::SendActions(actions) => execute_actions(actions, &app_worker),
                     WorkerJob::EmitKeyStates(events) => emit_ui_events(&app_worker, events),
                     WorkerJob::EmitLayerChanged {
                         active_layer,
@@ -1690,17 +1858,13 @@ mod imp {
         });
     }
 
-    /// 一時停止時などに保留中の修飾キーを安全に全解放する
+    /// 一時停止時などに保留中の修飾キーを安全に全解放し、実行中マクロも中断する
     pub fn release_all_keys() {
+        cancel_running_macro();
         if let Some(ctx_mutex) = HOOK_CTX.get() {
             if let Ok(mut ctx) = ctx_mutex.lock() {
                 let rel = ctx.engine.release_all();
-                if !rel.actions.is_empty() {
-                    let _ = ctx.worker_tx.send(WorkerJob::SendActions(rel.actions));
-                }
-                if !rel.ui_events.is_empty() {
-                    let _ = ctx.worker_tx.send(WorkerJob::EmitKeyStates(rel.ui_events));
-                }
+                dispatch_engine_output(&ctx, rel, false, (0, 0), None);
             }
         }
     }

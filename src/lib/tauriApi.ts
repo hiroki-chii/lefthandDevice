@@ -90,6 +90,14 @@ export async function resetAllSettings(): Promise<AppConfig> {
   return invoke<AppConfig>('reset_all_settings');
 }
 
+export async function pickAppFile(): Promise<string | null> {
+  return invoke<string | null>('pick_app_file');
+}
+
+export async function testLaunchApp(path: string, args: string): Promise<void> {
+  return invoke<void>('test_launch_app', { path, args });
+}
+
 // イベント購読群
 export function onConfigUpdated(cb: (cfg: AppConfig) => void): Promise<UnlistenFn> {
   return listen<AppConfig>('config-updated', (e) => cb(e.payload));
@@ -125,4 +133,8 @@ export function onDeviceActivity(cb: (ev: DeviceActivityEvent) => void): Promise
 
 export function onKeyDebug(cb: (ev: KeyDebugEvent) => void): Promise<UnlistenFn> {
   return listen<KeyDebugEvent>('key-debug-event', (e) => cb(e.payload));
+}
+
+export function onActionError(cb: (message: string) => void): Promise<UnlistenFn> {
+  return listen<string>('action-error', (e) => cb(e.payload));
 }

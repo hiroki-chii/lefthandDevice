@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  OctagonX,
+  Play,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -23,10 +25,13 @@ import {
   setActiveLayer,
   setMiniOverlayExpanded,
   setMiniOverlayVisible,
+  setPaused,
 } from '../lib/tauriApi';
 import {
   emptyKeyBinding,
-  hasHoldAction,
+  formatHoldSummary,
+  formatTapSummary,
+  hasHoldBinding,
   INITIAL_ENGINE_STATUS,
   NUMPAD_KEYS,
   type AppConfig,
@@ -53,6 +58,7 @@ export function MiniOverlay() {
   const [keyPhases, setKeyPhases] = useState<Record<string, 'idle' | 'holding' | 'tap' | 'hold'>>({});
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [isHovered, setIsHovered] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
@@ -276,6 +282,43 @@ export function MiniOverlay() {
     }
   };
 
+  const handleTogglePause = async () => {
+    if (togglingPause) return;
+    const nextPaused = !status.paused;
+    setTogglingPause(true);
+    try {
+      const nextStatus = await setPaused(nextPaused);
+      setStatus(nextStatus);
+      setActiveLayerState(nextStatus.activeLayer);
+      setBaseLayer(nextStatus.baseLayer);
+      setInlineError(null);
+      if (summaryResetTimerRef.current) {
+        window.clearTimeout(summaryResetTimerRef.current);
+        summaryResetTimerRef.current = null;
+      }
+      if (nextPaused) {
+        Object.values(tapResetTimersRef.current).forEach((id) => window.clearTimeout(id));
+        tapResetTimersRef.current = {};
+        setKeyPhases({});
+        setLiveSummary({ text: '強制停止中', tone: 'idle' });
+      } else {
+        setLiveSummary({ text: '再開しました', tone: 'tap' });
+        summaryResetTimerRef.current = window.setTimeout(() => {
+          setLiveSummary({ text: '待機中', tone: 'idle' });
+        }, 1600);
+      }
+    } catch (err) {
+      setInlineError(
+        toFriendlyError(
+          err,
+          nextPaused ? '強制停止を実行できませんでした。' : '再開できませんでした。',
+        ),
+      );
+    } finally {
+      setTogglingPause(false);
+    }
+  };
+
   const handleSelectLayer = async (layerIdx: number) => {
     setBaseLayer(layerIdx);
     try {
@@ -406,7 +449,7 @@ export function MiniOverlay() {
         </div>
       </div>
 
-      {/* 中央：現在レイヤー表示 */}
+      {/* 中央：現在レイヤー表示 ＋ 強制停止／再開ボタン */}
       <div className="px-2 pt-1.5 pb-1 flex items-center justify-between gap-1.5 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
@@ -459,6 +502,44 @@ export function MiniOverlay() {
             </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          disabled={togglingPause}
+          onClick={() => void handleTogglePause()}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border shrink-0 whitespace-nowrap transition-opacity hover:opacity-85 disabled:opacity-50"
+          style={
+            status.paused
+              ? {
+                  backgroundColor: 'var(--accent)',
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }
+              : {
+                  backgroundColor: 'var(--err-bg)',
+                  borderColor: 'var(--err-fg)',
+                  color: 'var(--err-fg)',
+                }
+          }
+          title={
+            status.paused
+              ? 'Mod-Tap を再開します'
+              : '実行中のマクロを中断し、修飾キーを解放して一時停止します'
+          }
+          aria-label={status.paused ? '再開' : '強制停止（マクロ中断・一時停止）'}
+        >
+          {status.paused ? (
+            <>
+              <Play className="w-3 h-3 shrink-0" />
+              <span>再開</span>
+            </>
+          ) : (
+            <>
+              <OctagonX className="w-3 h-3 shrink-0" />
+              <span>強制停止</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* 下段：L0/L1/L2 クイック切替ピル ＋ 直近ライブ操作 */}
@@ -552,7 +633,9 @@ export function MiniOverlay() {
 
               const binding = currentLayer?.keys[meta.id] ?? emptyKeyBinding();
               const phase = keyPhases[meta.id] ?? 'idle';
-              const hasHold = hasHoldAction(binding.holdAction);
+              const hasHold = hasHoldBinding(binding);
+              const tapSummary = formatTapSummary(binding);
+              const holdSummary = formatHoldSummary(binding);
 
               const keyStyle =
                 phase === 'hold'
@@ -584,7 +667,7 @@ export function MiniOverlay() {
                     .filter(Boolean)
                     .join(' ')}
                   style={keyStyle}
-                  title={`${meta.code}: Tap=${binding.tapAction} / Hold=${binding.holdAction}`}
+                  title={`${meta.code}: Tap=${tapSummary} / Hold=${holdSummary}`}
                 >
                   <div className="flex items-center justify-between gap-0.5">
                     <span
@@ -606,7 +689,7 @@ export function MiniOverlay() {
                     )}
                   </div>
                   <div className="text-[9px] font-semibold truncate leading-tight">
-                    {binding.tapLabel || binding.tapAction || '-'}
+                    {binding.tapLabel || tapSummary || '-'}
                   </div>
                 </div>
               );

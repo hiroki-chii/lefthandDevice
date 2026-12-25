@@ -1,6 +1,7 @@
 // LeftHand Numpad — メインアプリケーション（案A-2 ウォームニュートラル）
 
 import { useCallback, useState } from 'react';
+import { ActionDetailModal } from './components/ActionDetailModal';
 import { DeviceModal } from './components/DeviceModal';
 import { FloatingEditorBar } from './components/FloatingEditorBar';
 import { Header } from './components/Header';
@@ -28,6 +29,7 @@ import {
 import {
   emptyKeyBinding,
   isLockedSharedKey,
+  NUMPAD_KEYS,
   type ConnectionCheckResult,
   type InputDeviceInfo,
   type KeyBinding,
@@ -48,6 +50,10 @@ export default function App() {
   const [resettingKeys, setResettingKeys] = useState(false);
   const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
   const [resettingAll, setResettingAll] = useState(false);
+  const [detailModal, setDetailModal] = useState<{
+    slot: 'tap' | 'hold';
+    mode: 'macro' | 'launchApp';
+  } | null>(null);
 
   const handleCloseDeviceModal = useCallback(() => {
     setDeviceModalOpen(false);
@@ -557,8 +563,20 @@ export default function App() {
           binding={selectedBinding}
           saving={saving}
           onChange={handleChangeBinding}
+          onOpenDetail={(slot, mode) => setDetailModal({ slot, mode })}
         />
       </main>
+
+      <ActionDetailModal
+        open={detailModal !== null}
+        keyCode={NUMPAD_KEYS.find((k) => k.id === selectedKeyId)?.code ?? selectedKeyId}
+        layerIndex={activeLayer}
+        slot={detailModal?.slot ?? 'tap'}
+        mode={detailModal?.mode ?? 'macro'}
+        binding={selectedBinding}
+        onClose={() => setDetailModal(null)}
+        onApply={handleChangeBinding}
+      />
 
       <DeviceModal
         open={deviceModalOpen}

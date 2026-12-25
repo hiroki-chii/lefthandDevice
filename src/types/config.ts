@@ -4,12 +4,97 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type ResetKeysScope = 'currentLayer' | 'allLayers' | 'clearCurrentLayer';
 
+export type ActionType = 'shortcut' | 'macro' | 'launchApp';
+
+export type MacroStep =
+  | { kind: 'key'; action: string }
+  | { kind: 'delay'; ms: number }
+  | { kind: 'text'; text: string };
+
+export interface AppLaunchConfig {
+  path: string;
+  args: string;
+}
+
 export interface KeyBinding {
   tapLabel: string;
   tapAction: string;
   holdAction: string;
   tappingTermMs: number;
   permissiveHold: boolean;
+  tapType?: ActionType;
+  tapMacro?: MacroStep[];
+  tapApp?: AppLaunchConfig | null;
+  holdType?: ActionType;
+  holdMacro?: MacroStep[];
+  holdApp?: AppLaunchConfig | null;
+}
+
+export const MAX_MACRO_STEPS = 32;
+export const MIN_MACRO_DELAY_MS = 10;
+export const MAX_MACRO_DELAY_MS = 5000;
+export const MAX_MACRO_TEXT_LEN = 200;
+export const MAX_APP_PATH_LEN = 512;
+export const MAX_APP_ARGS_LEN = 256;
+
+/** 未定義を 'shortcut' として正規化してアクション種別を返す */
+export function getActionType(t?: ActionType): ActionType {
+  return t ?? 'shortcut';
+}
+
+/** パスから拡張子(.exe/.lnk)を除いた短いアプリ表示名を抽出する */
+export function extractAppDisplayName(path: string): string {
+  const trimmed = path.trim().replace(/^"(.*)"$/, '$1').trim();
+  if (!trimmed) return '未設定';
+  const parts = trimmed.split(/[\\/]/);
+  const fileName = parts[parts.length - 1] || trimmed;
+  return fileName.replace(/\.(exe|lnk)$/i, '') || fileName;
+}
+
+/** Holdアクションが有効に設定されているか判定する（文字列のみ・後方互換用） */
+export function hasHoldAction(holdAction: string): boolean {
+  const trimmed = holdAction.trim();
+  return trimmed !== '' && trimmed.toLowerCase() !== 'none';
+}
+
+/** KeyBinding全体でHoldアクションが有効に設定されているか判定する */
+export function hasHoldBinding(binding: KeyBinding): boolean {
+  const type = getActionType(binding.holdType);
+  if (type === 'macro') {
+    return (binding.holdMacro?.length ?? 0) > 0;
+  }
+  if (type === 'launchApp') {
+    return Boolean(binding.holdApp?.path.trim());
+  }
+  return hasHoldAction(binding.holdAction);
+}
+
+/** Tap側の要約テキストを返す */
+export function formatTapSummary(binding: KeyBinding): string {
+  const type = getActionType(binding.tapType);
+  if (type === 'macro') {
+    const len = binding.tapMacro?.length ?? 0;
+    return len > 0 ? `マクロ (${len})` : 'マクロ未設定';
+  }
+  if (type === 'launchApp') {
+    const p = binding.tapApp?.path.trim() ?? '';
+    return p ? `起動: ${extractAppDisplayName(p)}` : 'アプリ未設定';
+  }
+  return binding.tapAction || '未設定';
+}
+
+/** Hold側の要約テキストを返す */
+export function formatHoldSummary(binding: KeyBinding): string {
+  const type = getActionType(binding.holdType);
+  if (type === 'macro') {
+    const len = binding.holdMacro?.length ?? 0;
+    return len > 0 ? `マクロ (${len})` : 'なし';
+  }
+  if (type === 'launchApp') {
+    const p = binding.holdApp?.path.trim() ?? '';
+    return p ? `起動: ${extractAppDisplayName(p)}` : 'なし';
+  }
+  return hasHoldAction(binding.holdAction) ? binding.holdAction : 'なし';
 }
 
 export interface LayerConfig {
@@ -111,12 +196,6 @@ export const INITIAL_ENGINE_STATUS: EngineStatus = {
   baseLayer: 0,
   hookActive: false,
 };
-
-/** Holdアクションが有効に設定されているか判定する */
-export function hasHoldAction(holdAction: string): boolean {
-  const trimmed = holdAction.trim();
-  return trimmed !== '' && trimmed.toLowerCase() !== 'none';
-}
 
 export interface KeyStateEvent {
   keyId: string;
@@ -239,6 +318,19 @@ export const TAP_PRESETS = [
   ']',
 ];
 
+/** マクロのキー入力手順で選べるクイック候補 */
+export const MACRO_KEY_PRESETS = TAP_PRESETS.filter(
+  (preset) => preset !== 'None' && preset !== 'LAYER_NEXT' && !preset.startsWith('TO('),
+);
+
+/** Windows標準アプリのクイック候補 */
+export const APP_QUICK_PRESETS: Array<{ label: string; path: string }> = [
+  { label: 'メモ帳', path: 'C:\\Windows\\System32\\notepad.exe' },
+  { label: '電卓', path: 'C:\\Windows\\System32\\calc.exe' },
+  { label: 'エクスプローラー', path: 'C:\\Windows\\explorer.exe' },
+  { label: 'ペイント', path: 'C:\\Windows\\System32\\mspaint.exe' },
+];
+
 /** 空のキー割り当てを生成 */
 export function emptyKeyBinding(): KeyBinding {
   return {
@@ -247,5 +339,11 @@ export function emptyKeyBinding(): KeyBinding {
     holdAction: 'None',
     tappingTermMs: 200,
     permissiveHold: true,
+    tapType: 'shortcut',
+    tapMacro: [],
+    tapApp: null,
+    holdType: 'shortcut',
+    holdMacro: [],
+    holdApp: null,
   };
 }

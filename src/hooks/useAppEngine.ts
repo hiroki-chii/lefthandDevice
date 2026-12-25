@@ -7,6 +7,7 @@ import {
   getConfig,
   getEngineStatus,
   getStartupNotice,
+  onActionError,
   onConfigUpdated,
   onDeviceActivity,
   onDeviceConnectionChanged,
@@ -157,6 +158,12 @@ export function useAppEngine({ onDeviceDetectedCloseModal }: UseAppEngineOptions
           ) {
             setSelectedKeyId(ev.matchedKeyId);
           }
+        }),
+        onActionError((message) => {
+          setNotice({
+            tone: 'error',
+            text: toFriendlyError(message, 'アクションを実行できませんでした。'),
+          });
         }),
       ]);
       // StrictMode 等でアンマウント済みなら即座に解除（二重購読・リーク防止）

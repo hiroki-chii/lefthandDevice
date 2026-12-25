@@ -16,6 +16,13 @@ const MAX_STRING_LEN: usize = 64;
 pub const MIN_TAPPING_TERM_MS: u32 = 50;
 pub const MAX_TAPPING_TERM_MS: u32 = 1000;
 pub const DEFAULT_TAPPING_TERM_MS: u32 = 200;
+/// マクロ・アプリ起動の上限設定
+pub const MAX_MACRO_STEPS: usize = 32;
+pub const MIN_MACRO_DELAY_MS: u32 = 10;
+pub const MAX_MACRO_DELAY_MS: u32 = 5000;
+pub const MAX_MACRO_TEXT_LEN: usize = 200;
+pub const MAX_APP_PATH_LEN: usize = 512;
+pub const MAX_APP_ARGS_LEN: usize = 256;
 
 /// テーマモード（ライト / ダーク / システム連動）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -32,6 +39,34 @@ impl Default for ThemeMode {
     }
 }
 
+/// アクション種別（ショートカット／マクロ／アプリ起動）
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionType {
+    #[default]
+    Shortcut,
+    Macro,
+    LaunchApp,
+}
+
+/// マクロの1手順
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MacroStep {
+    Key { action: String },
+    Delay { ms: u32 },
+    Text { text: String },
+}
+
+/// アプリ起動設定
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AppLaunchConfig {
+    pub path: String,
+    #[serde(default)]
+    pub args: String,
+}
+
 /// 個別キーのMod-Tap設定
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +76,18 @@ pub struct KeyBinding {
     pub hold_action: String,
     pub tapping_term_ms: u32,
     pub permissive_hold: bool,
+    #[serde(default)]
+    pub tap_type: ActionType,
+    #[serde(default)]
+    pub tap_macro: Vec<MacroStep>,
+    #[serde(default)]
+    pub tap_app: Option<AppLaunchConfig>,
+    #[serde(default)]
+    pub hold_type: ActionType,
+    #[serde(default)]
+    pub hold_macro: Vec<MacroStep>,
+    #[serde(default)]
+    pub hold_app: Option<AppLaunchConfig>,
 }
 
 impl KeyBinding {
@@ -51,6 +98,12 @@ impl KeyBinding {
             hold_action: hold_action.to_string(),
             tapping_term_ms: term,
             permissive_hold: perm,
+            tap_type: ActionType::Shortcut,
+            tap_macro: Vec::new(),
+            tap_app: None,
+            hold_type: ActionType::Shortcut,
+            hold_macro: Vec::new(),
+            hold_app: None,
         }
     }
 }
@@ -355,6 +408,46 @@ fn clamp_str(s: &mut String, max_chars: usize) {
     }
 }
 
+/// マクロ手順配列をサニタイズする
+fn sanitize_macro_steps(steps: &mut Vec<MacroStep>) {
+    if steps.len() > MAX_MACRO_STEPS {
+        steps.truncate(MAX_MACRO_STEPS);
+    }
+    for step in steps.iter_mut() {
+        match step {
+            MacroStep::Key { action } => {
+                action.retain(|c| !c.is_control());
+                clamp_str(action, MAX_STRING_LEN);
+            }
+            MacroStep::Delay { ms } => {
+                *ms = (*ms).clamp(MIN_MACRO_DELAY_MS, MAX_MACRO_DELAY_MS);
+            }
+            MacroStep::Text { text } => {
+                text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+                clamp_str(text, MAX_MACRO_TEXT_LEN);
+            }
+        }
+    }
+}
+
+/// アプリ起動設定をサニタイズする
+fn sanitize_app_config(app_cfg: &mut Option<AppLaunchConfig>) {
+    if let Some(cfg) = app_cfg {
+        cfg.path.retain(|c| !matches!(c, '\0' | '\r' | '\n'));
+        let mut p = cfg.path.trim().to_string();
+        if p.len() >= 2 && p.starts_with('"') && p.ends_with('"') {
+            p = p[1..p.len() - 1].trim().to_string();
+        }
+        clamp_str(&mut p, MAX_APP_PATH_LEN);
+        cfg.path = p;
+
+        cfg.args.retain(|c| !matches!(c, '\0' | '\r' | '\n'));
+        let mut a = cfg.args.trim().to_string();
+        clamp_str(&mut a, MAX_APP_ARGS_LEN);
+        cfg.args = a;
+    }
+}
+
 /// 設定値のバリデーションとサニタイズ
 pub fn validate_and_sanitize(cfg: &mut AppConfig) {
     cfg.version = 1;
@@ -436,6 +529,10 @@ pub fn validate_and_sanitize(cfg: &mut AppConfig) {
                 binding.tapping_term_ms = binding
                     .tapping_term_ms
                     .clamp(MIN_TAPPING_TERM_MS, MAX_TAPPING_TERM_MS);
+                sanitize_macro_steps(&mut binding.tap_macro);
+                sanitize_macro_steps(&mut binding.hold_macro);
+                sanitize_app_config(&mut binding.tap_app);
+                sanitize_app_config(&mut binding.hold_app);
             }
         }
     }
@@ -786,5 +883,74 @@ mod tests {
         assert_eq!(cfg.profiles[1].layers[0].name, "Layer 0");
         assert_eq!(cfg.profiles[1].layers[1].name, "Layer 1");
         assert_eq!(cfg.profiles[1].layers[2].name, "Layer 2");
+    }
+
+    #[test]
+    fn test_legacy_key_binding_deserialize_defaults() {
+        let json = r#"{
+            "tapLabel": "コピー",
+            "tapAction": "Ctrl+C",
+            "holdAction": "None",
+            "tappingTermMs": 200,
+            "permissiveHold": true
+        }"#;
+        let binding: KeyBinding = serde_json::from_str(json).expect("legacy binding parse");
+        assert_eq!(binding.tap_type, ActionType::Shortcut);
+        assert!(binding.tap_macro.is_empty());
+        assert!(binding.tap_app.is_none());
+        assert_eq!(binding.hold_type, ActionType::Shortcut);
+        assert!(binding.hold_macro.is_empty());
+        assert!(binding.hold_app.is_none());
+    }
+
+    #[test]
+    fn test_sanitize_macro_and_app_launch_config() {
+        let mut cfg = AppConfig::default();
+        let mut steps = vec![
+            MacroStep::Key {
+                action: format!("Ctrl+C\0{}", "x".repeat(80)),
+            },
+            MacroStep::Delay { ms: 1 },
+            MacroStep::Delay { ms: 99999 },
+            MacroStep::Text {
+                text: format!("こんにちは\u{0007}\n\t{}", "あ".repeat(220)),
+            },
+        ];
+        for _ in 0..40 {
+            steps.push(MacroStep::Delay { ms: 100 });
+        }
+        let binding = cfg.profiles[0].layers[0].keys.get_mut("7").unwrap();
+        binding.tap_type = ActionType::Macro;
+        binding.tap_macro = steps;
+        binding.tap_app = Some(AppLaunchConfig {
+            path: "  \"C:\\Windows\\System32\\notepad.exe\r\n\"  ".to_string(),
+            args: format!("  --flag\0{}  ", "a".repeat(300)),
+        });
+
+        validate_and_sanitize(&mut cfg);
+        let sanitized = &cfg.profiles[0].layers[0].keys["7"];
+        assert_eq!(sanitized.tap_macro.len(), MAX_MACRO_STEPS);
+        match &sanitized.tap_macro[0] {
+            MacroStep::Key { action } => {
+                assert!(!action.contains('\0'));
+                assert_eq!(action.chars().count(), MAX_STRING_LEN);
+            }
+            _ => panic!("expected key step"),
+        }
+        assert_eq!(sanitized.tap_macro[1], MacroStep::Delay { ms: MIN_MACRO_DELAY_MS });
+        assert_eq!(sanitized.tap_macro[2], MacroStep::Delay { ms: MAX_MACRO_DELAY_MS });
+        match &sanitized.tap_macro[3] {
+            MacroStep::Text { text } => {
+                assert!(!text.contains('\u{0007}'));
+                assert!(text.contains('\n'));
+                assert!(text.contains('\t'));
+                assert_eq!(text.chars().count(), MAX_MACRO_TEXT_LEN);
+            }
+            _ => panic!("expected text step"),
+        }
+        let app = sanitized.tap_app.as_ref().unwrap();
+        assert_eq!(app.path, r"C:\Windows\System32\notepad.exe");
+        assert!(!app.args.contains('\0'));
+        assert_eq!(app.args.chars().count(), MAX_APP_ARGS_LEN);
     }
 }
