@@ -173,7 +173,7 @@ export function NumpadGrid({
         >
           <Layers className="w-3.5 h-3.5 shrink-0" />
           <span>
-            {isMomentaryLayer ? 'MO一時切替中' : '稼働中'}: {activeLayerName}（L{activeLayerIndex}）
+            {isMomentaryLayer ? 'MO一時切替中' : '稼働中'}: {activeLayerName.trim() || `Layer ${activeLayerIndex}`}
           </span>
         </div>
 

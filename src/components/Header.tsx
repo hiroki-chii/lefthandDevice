@@ -91,7 +91,7 @@ export function Header({
           const active = idx === activeLayer;
           return (
             <button
-              key={layer.name}
+              key={idx}
               type="button"
               role="tab"
               aria-selected={active}
@@ -108,7 +108,7 @@ export function Header({
                   style={{ backgroundColor: 'var(--accent-fg)' }}
                 />
               )}
-              <span>{layer.name}</span>
+              <span>{layer.name.trim() || `Layer ${idx}`}</span>
               {active && isMomentaryLayer && (
                 <span
                   className="px-1.5 py-0.2 rounded-full text-xs font-semibold"

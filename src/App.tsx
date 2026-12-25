@@ -402,12 +402,13 @@ export default function App() {
       const saved = await resetKeyLayout(targetProfile.id, scope, activeLayer);
       setConfig(saved);
       setResetModalOpen(false);
+      const layerLabel = targetLayer.name.trim() || `Layer ${activeLayer}`;
       const message =
         scope === 'currentLayer'
-          ? `「${targetLayer.name}（L${activeLayer}）」のキー配置を初期化しました。`
+          ? `「${layerLabel}」のキー配置を初期化しました。`
           : scope === 'allLayers'
             ? `「${targetProfile.name}」の全レイヤーのキー配置を初期化しました。`
-            : `「${targetLayer.name}（L${activeLayer}）」のキーをすべて未設定にしました。`;
+            : `「${layerLabel}」のキーをすべて未設定にしました。`;
       setNotice({ tone: 'success', text: message });
     } catch (err) {
       setNotice({

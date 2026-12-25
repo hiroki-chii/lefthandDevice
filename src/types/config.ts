@@ -179,12 +179,12 @@ export const HOLD_PRESETS = [
   { value: 'Win', label: 'Win' },
   { value: 'Space', label: 'Space' },
   { value: 'LAYER_NEXT', label: 'LAYER_NEXT 循環切替' },
-  { value: 'TO(0)', label: 'TO(0) ベース固定' },
-  { value: 'TO(1)', label: 'TO(1) 編集固定' },
-  { value: 'TO(2)', label: 'TO(2) ツール固定' },
-  { value: 'MO(0)', label: 'MO(0) ベース一時' },
-  { value: 'MO(1)', label: 'MO(1) 編集一時' },
-  { value: 'MO(2)', label: 'MO(2) ツール一時' },
+  { value: 'TO(0)', label: 'TO(0) L0固定' },
+  { value: 'TO(1)', label: 'TO(1) L1固定' },
+  { value: 'TO(2)', label: 'TO(2) L2固定' },
+  { value: 'MO(0)', label: 'MO(0) L0一時' },
+  { value: 'MO(1)', label: 'MO(1) L1一時' },
+  { value: 'MO(2)', label: 'MO(2) L2一時' },
 ];
 
 /** Tapアクションのクイック候補 */

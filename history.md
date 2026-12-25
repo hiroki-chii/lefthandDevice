@@ -795,3 +795,26 @@
 
 ### 対応内容
 - `.gitignore` 除外（`node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/`, `.env`）および機密情報・不要ファイル非混入を確認のうえ、`git add -A` → `git commit -m "初回コミット"` → `git push -u origin main` を実行。
+
+
+## 2026-12-25 15:52 — 各レイヤー名称（ベース・編集・ツール）の削除
+
+### ユーザー要望
+- 各レイヤーの名称（ベース、編集、ツール）を削除する。
+
+### 対応内容
+- **バックエンド設定・マイグレーション** ([config.rs](file:///c:/Users/hirok/dev/lefthand-device/src-tauri/src/config.rs)):
+  - `make_layers()` および不足補完フォールバックのレイヤー名を `"Layer 0"` / `"Layer 1"` / `"Layer 2"` に変更（プロファイル名「動画編集」およびコードコメントは維持）。
+  - `validate_and_sanitize()` に旧デフォルト名（`"Layer 0: ベース"` / `"Layer 1: 編集"` / `"Layer 2: ツール"`）および空文字を `"Layer X"` へ自動移行するマイグレーションを追加。
+  - 単体テスト `test_layer_name_migration` を追加。
+- **フロントエンド表示・プリセット** ([config.ts](file:///c:/Users/hirok/dev/lefthand-device/src/types/config.ts), [Header.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/Header.tsx), [NumpadGrid.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/NumpadGrid.tsx), [MiniOverlay.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/MiniOverlay.tsx), [ResetKeysModal.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/components/ResetKeysModal.tsx), [App.tsx](file:///c:/Users/hirok/dev/lefthand-device/src/App.tsx)):
+  - `HOLD_PRESETS` のラベルを `TO(0) L0固定`〜`MO(2) L2一時` へ変更。
+  - `Header.tsx` のタブ `key` を `idx` に変更し、空文字時は `Layer X` へフォールバック。
+  - `NumpadGrid.tsx` / `ResetKeysModal.tsx` / `App.tsx` の重複する `（LX）` 表記を削除。
+  - `MiniOverlay.tsx` の先頭削除用正規表現（`shortLayerName`）を廃止し、`layerLabel` によるシンプル表示へ整理。
+
+### 検証結果
+- `npm run build` (`tsc && vite build`): エラー0件（`dist/assets/index-BLDBIxqM.css` 16.77 kB / `dist/assets/index-Bohr-HYi.js` 232.16 kB、10.13秒）。
+- `cargo test --offline --lib --manifest-path src-tauri\Cargo.toml`（MSVC環境 `vcvars64.bat` 経由）: **29 passed / 0 failed**（`test_layer_name_migration` を含む、0.01秒）。
+- `cargo check --offline --all-targets --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0（4.59秒）。
+- 残存チェック: `src/`・`src-tauri/src/` でプロファイル名「動画編集」、マイグレーション／テスト、コードコメント以外にレイヤー名称の残存なし。

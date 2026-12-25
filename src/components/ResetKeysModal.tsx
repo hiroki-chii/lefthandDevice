@@ -38,11 +38,13 @@ export function ResetKeysModal({
 
   if (!open) return null;
 
+  const layerLabel = activeLayerName.trim() || `Layer ${activeLayerIndex}`;
+
   const options: Array<{ id: ResetKeysScope; title: string; desc: string }> = [
     {
       id: 'currentLayer',
       title: '現在のレイヤーを初期配置に戻す',
-      desc: `「${activeLayerName}（L${activeLayerIndex}）」のみ初期設定に戻します。`,
+      desc: `「${layerLabel}」のみ初期設定に戻します。`,
     },
     {
       id: 'allLayers',
@@ -52,7 +54,7 @@ export function ResetKeysModal({
     {
       id: 'clearCurrentLayer',
       title: '現在のレイヤーをすべて未設定にする',
-      desc: `「${activeLayerName}（L${activeLayerIndex}）」の設定可能な16キー（Tab・BS を除く）をすべて空にします。`,
+      desc: `「${layerLabel}」の設定可能な16キー（Tab・BS を除く）をすべて空にします。`,
     },
   ];
 

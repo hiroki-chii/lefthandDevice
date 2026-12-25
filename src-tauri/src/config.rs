@@ -196,15 +196,15 @@ fn base_layer_2() -> HashMap<String, KeyBinding> {
 fn make_layers(layer0: HashMap<String, KeyBinding>) -> Vec<LayerConfig> {
     vec![
         LayerConfig {
-            name: "Layer 0: ベース".to_string(),
+            name: "Layer 0".to_string(),
             keys: layer0,
         },
         LayerConfig {
-            name: "Layer 1: 編集".to_string(),
+            name: "Layer 1".to_string(),
             keys: base_layer_1(),
         },
         LayerConfig {
-            name: "Layer 2: ツール".to_string(),
+            name: "Layer 2".to_string(),
             keys: base_layer_2(),
         },
     ]
@@ -388,15 +388,22 @@ pub fn validate_and_sanitize(cfg: &mut AppConfig) {
         while profile.layers.len() < 3 {
             let idx = profile.layers.len();
             let fallback = if idx == 1 {
-                LayerConfig { name: "Layer 1: 編集".into(), keys: base_layer_1() }
+                LayerConfig { name: "Layer 1".into(), keys: base_layer_1() }
             } else {
-                LayerConfig { name: "Layer 2: ツール".into(), keys: base_layer_2() }
+                LayerConfig { name: "Layer 2".into(), keys: base_layer_2() }
             };
             profile.layers.push(fallback);
         }
 
-        // 全3レイヤーで num / tab / bs / 00 を除去し、旧初期値 div (/) を LAYER_NEXT へ自動マイグレーション
+        // 全3レイヤーで num / tab / bs / 00 を除去し、旧初期値 div (/) と旧レイヤー名称を自動マイグレーション
         for (layer_idx, layer) in profile.layers.iter_mut().enumerate() {
+            // 旧デフォルトのレイヤー名称（ベース / 編集 / ツール）や空文字を「Layer X」へ自動移行
+            if matches!(
+                layer.name.trim(),
+                "" | "Layer 0: ベース" | "Layer 1: 編集" | "Layer 2: ツール"
+            ) {
+                layer.name = format!("Layer {}", layer_idx);
+            }
             layer.keys.remove("num");
             layer.keys.remove("tab");
             layer.keys.remove("bs");
@@ -753,5 +760,31 @@ mod tests {
         assert!(!cfg.include_top_row_digits);
         assert!(cfg.show_mini_overlay);
         assert!(!cfg.mini_overlay_expanded);
+    }
+
+    #[test]
+    fn test_layer_name_migration() {
+        let mut cfg = AppConfig::default();
+        for profile in &cfg.profiles {
+            assert_eq!(profile.layers[0].name, "Layer 0");
+            assert_eq!(profile.layers[1].name, "Layer 1");
+            assert_eq!(profile.layers[2].name, "Layer 2");
+        }
+
+        // 旧デフォルト名と空文字が「Layer X」へ自動移行されることを確認
+        cfg.profiles[0].layers[0].name = "Layer 0: ベース".to_string();
+        cfg.profiles[0].layers[1].name = "Layer 1: 編集".to_string();
+        cfg.profiles[0].layers[2].name = "Layer 2: ツール".to_string();
+        cfg.profiles[1].layers[0].name = "   ".to_string();
+        cfg.profiles[1].layers[1].name = "".to_string();
+        cfg.profiles[1].layers[2].name = "Layer 2: ツール".to_string();
+
+        validate_and_sanitize(&mut cfg);
+        assert_eq!(cfg.profiles[0].layers[0].name, "Layer 0");
+        assert_eq!(cfg.profiles[0].layers[1].name, "Layer 1");
+        assert_eq!(cfg.profiles[0].layers[2].name, "Layer 2");
+        assert_eq!(cfg.profiles[1].layers[0].name, "Layer 0");
+        assert_eq!(cfg.profiles[1].layers[1].name, "Layer 1");
+        assert_eq!(cfg.profiles[1].layers[2].name, "Layer 2");
     }
 }

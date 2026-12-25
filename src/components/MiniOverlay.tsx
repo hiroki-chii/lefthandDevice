@@ -287,11 +287,8 @@ export function MiniOverlay() {
     }
   };
 
-  // レイヤー名から先頭の「Layer X: 」を除いた短い表示名を作る
-  const shortLayerName = (currentLayer?.name ?? `Layer ${activeLayer}`).replace(
-    /^Layer\s*\d+\s*[:：]\s*/i,
-    '',
-  );
+  // レイヤー表示名（未設定時は「Layer X」へフォールバック）
+  const layerLabel = currentLayer?.name?.trim() || `Layer ${activeLayer}`;
 
   // 稼働状態ドットの色
   const statusDotColor = status.paused
@@ -419,7 +416,7 @@ export function MiniOverlay() {
             L{activeLayer}
           </span>
           <div className="min-w-0">
-            <div className="text-xs font-semibold truncate">{shortLayerName}</div>
+            <div className="text-xs font-semibold truncate">{layerLabel}</div>
             <div className="flex items-center gap-1 mt-0.5">
               {isMomentary && (
                 <span
