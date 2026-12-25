@@ -1,0 +1,182 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   案A-2: ウォームニュートラル（文具・紙とインク調）テーマ変数
+   発光・多色グラデーションゼロ、面の明度差と極細境界線のみで構成
+   ============================================================ */
+:root {
+  --bg: #FCFBF9;
+  --sidebar: #F3F2EE;
+  --bar: #F3F2EE;
+  --input: #FFFFFF;
+  --surface: #EBE9E3;
+  --card: #FFFFFF;
+  --key: #FFFFFF;
+  --key-hover: #F7F6F2;
+  --key-lip: #D9D6CE;
+  --text: #20201E;
+  --muted: #6B6A65;
+  --border: #E4E2DC;
+  --accent: #2F3437;
+  --accent-fg: #FCFBF9;
+  --tonal: #E7E6E0;
+  --tonal-fg: #20201E;
+  --success-bg: #E7F0E9;
+  --success-fg: #245A36;
+  --warn-bg: #F6EED9;
+  --warn-fg: #7D5514;
+  --err-bg: #F5E5E3;
+  --err-fg: #8C2D27;
+  --shadow-bar: 0 2px 10px rgba(0, 0, 0, 0.05);
+  --mini-bg: rgba(252, 251, 249, 0.72);
+  --mini-bg-hover: rgba(252, 251, 249, 0.86);
+  --mini-header: rgba(243, 242, 238, 0.68);
+  --mini-grid-bg: rgba(243, 242, 238, 0.62);
+  --mini-key: rgba(255, 255, 255, 0.72);
+  --mini-surface: rgba(235, 233, 227, 0.72);
+  --mini-border: rgba(47, 52, 55, 0.18);
+}
+
+.dark {
+  --bg: #181817;
+  --sidebar: #21211F;
+  --bar: #21211F;
+  --input: #2A2A27;
+  --surface: #2B2B28;
+  --card: #21211F;
+  --key: #262624;
+  --key-hover: #2F2F2C;
+  --key-lip: #161614;
+  --text: #EAEAE6;
+  --muted: #A3A29C;
+  --border: #3B3B37;
+  --accent: #E2E4E8;
+  --accent-fg: #181817;
+  --tonal: #363632;
+  --tonal-fg: #EAEAE6;
+  --success-bg: #1F3124;
+  --success-fg: #93C49F;
+  --warn-bg: #362D1A;
+  --warn-fg: #DFC282;
+  --err-bg: #382321;
+  --err-fg: #E2ABA7;
+  --shadow-bar: 0 2px 12px rgba(0, 0, 0, 0.25);
+  --mini-bg: rgba(24, 24, 23, 0.72);
+  --mini-bg-hover: rgba(24, 24, 23, 0.86);
+  --mini-header: rgba(33, 33, 31, 0.68);
+  --mini-grid-bg: rgba(33, 33, 31, 0.62);
+  --mini-key: rgba(38, 38, 36, 0.72);
+  --mini-surface: rgba(43, 43, 40, 0.72);
+  --mini-border: rgba(234, 234, 230, 0.18);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ミニ画面／中サイズ画面のウィンドウ透過指定 */
+html.mini-overlay-mode,
+html.mini-overlay-mode body,
+html.mini-overlay-mode #root {
+  background-color: transparent !important;
+}
+
+/* マットな物理テンキー風キーキャップ（発光ゼロ） */
+.keycap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  border-bottom: 2px solid var(--key-lip);
+  background-color: var(--key);
+  color: var(--text);
+  transition: transform 0.08s ease, border-color 0.14s ease, background-color 0.14s ease;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.keycap:hover {
+  background-color: var(--key-hover);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.keycap:active {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+}
+
+/* 選択中：くっきりした2pxマット枠（発光なし） */
+.keycap.is-selected {
+  border: 2px solid var(--accent);
+  background-color: var(--key-hover);
+}
+
+/* Tap成立：穏やかなトナル背景 */
+.keycap.is-tap-fire {
+  background-color: var(--tonal);
+  border-color: var(--accent);
+  border-bottom-color: var(--accent);
+  color: var(--tonal-fg);
+}
+
+.keycap.is-tap-fire .keycap-label,
+.keycap.is-tap-fire .keycap-tap {
+  color: var(--tonal-fg);
+}
+
+/* Hold成立：マットな単色反転 */
+.keycap.is-hold-fire {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  border-bottom-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.keycap.is-hold-fire .keycap-label,
+.keycap.is-hold-fire .keycap-tap {
+  color: var(--accent-fg);
+}
+
+.keycap.is-hold-fire .keycap-hold-badge {
+  background-color: color-mix(in srgb, var(--accent-fg) 18%, transparent);
+  color: var(--accent-fg);
+}
+
+/* Hold進行中：3pxの単色ソリッド進捗バー */
+.keycap-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background-color: var(--accent);
+  pointer-events: none;
+}
+
+/* レンジスライダー */
+.warm-range {
+  accent-color: var(--accent);
+}
+
+/* スクロールバーの最小化 */
+.subtle-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border);
+  border-radius: 9999px;
+}
