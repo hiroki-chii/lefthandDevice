@@ -868,3 +868,26 @@
 - `cargo test --offline --lib --manifest-path src-tauri\Cargo.toml`（MSVC環境 `vcvars64.bat` 経由）: **37 passed / 0 failed**（0.01秒）。
 - `cargo check --offline --all-targets --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0（3.32秒）。
 - `cargo build --offline --manifest-path src-tauri\Cargo.toml`: エラー0・コード警告0で完了（2.32秒）。
+
+
+## 2026-12-26 10:48 — `start-dev.bat` 起動不良の修正（CRLF化・`call`付与）
+
+### ユーザー報告
+- `start-dev.bat` を実行してもアプリが立ち上がらない。
+
+### 原因
+1. **改行コードが LF のみ（`\n`）だった**: Windows の `cmd.exe` は `chcp 65001`（UTF-8）下かつ日本語を含むバッチファイルで改行が LF のみの場合、`if (...)` ブロック内の `call` 復帰時などに読み込み位置がずれてパースエラー（`The system cannot find the path specified.`・`'.' is not recognized...`・`'ッセージを確認してください。' is not recognized...`）を起こし、`npm run tauri dev` が実行されないまま終了していた。
+2. **`npm run tauri dev` に `call` が付いていなかった**: Windows では `npm` が `npm.cmd`（バッチファイル）であるため、`call` なしでは制御が `start-dev.bat` に戻らず、後続の `if errorlevel 1` と `pause` が実行されない構造だった。
+
+### 対応内容
+- [start-dev.bat](file:///c:/Users/hirok/dev/lefthand-device/start-dev.bat):
+  - UTF-8（BOMなし）・**CRLF** 改行で書き直し。
+  - `setlocal` を追加し、`vcvars64.bat` のパス検索と `call "%VCVARS%" >nul` を `if (...)` ブロックの外へ分離。未検出時・読み込み失敗時の日本語エラーメッセージと `pause` / `exit /b 1` を追加。
+  - `call npm run tauri dev` へ変更し、失敗時のエラー表示と `pause` / `exit /b 1` が確実に動作するよう修正。
+- [.gitattributes](file:///c:/Users/hirok/dev/lefthand-device/.gitattributes)（新規）:
+  - `*.bat` と `*.cmd` に `text eol=crlf` を指定し、以降の LF 混入を防止。
+
+### 検証結果
+- バイト列確認: `Length: 1252`, `Has BOM: False`, `Has CRLF: True`, `Has bare LF: False`。
+- ドライラン起動検証: `cmd.exe /c` 経由で [start-dev.bat](file:///c:/Users/hirok/dev/lefthand-device/start-dev.bat) を実行し、バッチ構文エラー・文字化けゼロで `VITE v6.4.6 ready in 986 ms`（`http://localhost:1420/`）および `Finished dev profile [unoptimized + debuginfo] target(s) in 2.84s` → `Running target\debug\lefthand-numpad.exe` まで到達することを確認（ビルドスクリプトの hard link 警告1件のみ、エラー0）。
+- 後処理確認: 検証用タスク停止後、`lefthand-numpad` / `tauri` / `vite` の残留プロセスなし、ポート 1420 のリッスンなしを確認。

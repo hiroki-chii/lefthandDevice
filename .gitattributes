@@ -1,0 +1,3 @@
+# Windows バッチファイルは cmd.exe の誤動作防止のため常に CRLF を維持する
+*.bat text eol=crlf
+*.cmd text eol=crlf
